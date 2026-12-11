@@ -276,6 +276,17 @@ header h1 {
     font-size: 1rem;
 }
 
+.progress-item.failed-item {
+    flex-wrap: wrap;
+}
+
+.progress-item .error-reason {
+    flex-basis: 100%;
+    margin-top: 0.25rem;
+    color: var(--danger);
+    font-size: 0.8rem;
+}
+
 .progress-item .uploading { color: var(--primary); }
 .progress-item .done { color: var(--success); }
 .progress-item .failed { color: var(--danger); }
@@ -394,8 +405,16 @@ header h1 {
     transition: opacity 0.15s;
 }
 
-.file-item:hover .actions {
+.file-item:hover .actions,
+.file-item:focus-within .actions {
     opacity: 1;
+}
+
+/* Touch screens have no hover, so keep the row actions visible */
+@media (hover: none) {
+    .file-item .actions {
+        opacity: 1;
+    }
 }
 
 .file-item .action-btn {
@@ -510,6 +529,29 @@ footer {
 .confirm-dialog p {
     margin-bottom: 1rem;
     color: var(--text-muted);
+}
+
+.confirm-dialog .dialog-label {
+    display: block;
+    text-align: left;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    margin-bottom: 0.35rem;
+}
+
+.confirm-dialog .dialog-input {
+    width: 100%;
+    padding: 0.6rem 0.75rem;
+    margin-bottom: 1rem;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font: inherit;
+    color: var(--text);
+}
+
+.confirm-dialog .dialog-input:focus {
+    outline: 2px solid var(--primary);
+    outline-offset: 1px;
 }
 
 .confirm-dialog .btn-group {

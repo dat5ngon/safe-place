@@ -143,11 +143,17 @@ class SafePlaceStorage {
         return res.json();
     }
 
-    // Delete a file or folder
+    // Permanently delete a file or folder (skips the Drive trash)
     async deleteFile(fileId) {
-        await fetch(`https://www.googleapis.com/drive/v3/files/${fileId}`, {
-            method: 'DELETE',
-            headers: { 'Authorization': `Bearer ${this.accessToken}` },
+        await this._api(`/files/${fileId}`, { method: 'DELETE' });
+    }
+
+    // Move a file or folder to the Drive trash, where it can be restored for 30 days
+    async trashFile(fileId) {
+        await this._api(`/files/${fileId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ trashed: true }),
         });
     }
 
@@ -491,15 +497,70 @@ async function handleUpload(files) {
         } catch (err) {
             itemEl.querySelector('.status-icon').innerHTML = '❌';
             itemEl.querySelector('.status-icon').className = 'status-icon failed';
-            itemEl.title = err.message;
+            itemEl.classList.add('failed-item');
+            const reason = document.createElement('div');
+            reason.className = 'error-reason';
+            reason.textContent = 'Upload failed: ' + err.message;
+            itemEl.appendChild(reason);
         }
     }
 
     refreshFiles();
 
+    // Clear successful uploads; failed ones stay until the next upload so the reason can be read
     setTimeout(() => {
-        progress.innerHTML = '';
+        progress.querySelectorAll('.progress-item:not(.failed-item)').forEach(el => el.remove());
     }, 3000);
+}
+
+// In-app replacements for alert() and prompt(), styled like the delete confirmation
+function showNotice(title, message) {
+    const overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    overlay.innerHTML = `
+        <div class="confirm-dialog" role="alertdialog" aria-labelledby="notice-title">
+            <h3 id="notice-title">${escapeHtml(title)}</h3>
+            <p>${escapeHtml(message)}</p>
+            <div class="btn-group">
+                <button class="btn btn-primary ok-btn">OK</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+    const close = () => overlay.remove();
+    overlay.querySelector('.ok-btn').onclick = close;
+    overlay.onclick = (e) => { if (e.target === overlay) close(); };
+    overlay.querySelector('.ok-btn').focus();
+}
+
+function askText(title, label) {
+    const overlay = document.createElement('div');
+    overlay.className = 'overlay';
+    overlay.innerHTML = `
+        <div class="confirm-dialog" role="dialog" aria-labelledby="ask-title">
+            <h3 id="ask-title">${escapeHtml(title)}</h3>
+            <label class="dialog-label" for="ask-input">${escapeHtml(label)}</label>
+            <input class="dialog-input" id="ask-input" type="text" autocomplete="off">
+            <div class="btn-group">
+                <button class="btn btn-small cancel-btn">Cancel</button>
+                <button class="btn btn-primary ok-btn">Create</button>
+            </div>
+        </div>
+    `;
+    document.body.appendChild(overlay);
+    const input = overlay.querySelector('#ask-input');
+    input.focus();
+
+    return new Promise((resolve) => {
+        const finish = (value) => { overlay.remove(); resolve(value); };
+        overlay.querySelector('.ok-btn').onclick = () => finish(input.value);
+        overlay.querySelector('.cancel-btn').onclick = () => finish(null);
+        input.onkeydown = (e) => {
+            if (e.key === 'Enter') finish(input.value);
+            if (e.key === 'Escape') finish(null);
+        };
+        overlay.onclick = (e) => { if (e.target === overlay) finish(null); };
+    });
 }
 
 async function handleDownload(fileId, fileName) {
@@ -514,7 +575,7 @@ async function handleDownload(fileId, fileName) {
         document.body.removeChild(a);
         URL.revokeObjectURL(url);
     } catch (err) {
-        alert('Download failed: ' + err.message);
+        showNotice('Download failed', err.message);
     }
 }
 
@@ -523,11 +584,11 @@ async function handleDelete(fileId, fileName, folder) {
     overlay.className = 'overlay';
     overlay.innerHTML = `
         <div class="confirm-dialog">
-            <h3>Delete ${folder ? 'folder' : 'file'}?</h3>
-            <p>Are you sure you want to delete <strong>${escapeHtml(fileName)}</strong>${folder ? ' and all its contents' : ''}?</p>
+            <h3>Move ${folder ? 'folder' : 'file'} to trash?</h3>
+            <p><strong>${escapeHtml(fileName)}</strong>${folder ? ' and all its contents' : ''} will move to the Google Drive trash. You can restore it from Drive for 30 days.</p>
             <div class="btn-group">
                 <button class="btn btn-small cancel-btn">Cancel</button>
-                <button class="btn btn-danger confirm-btn">Delete</button>
+                <button class="btn btn-danger confirm-btn">Move to trash</button>
             </div>
         </div>
     `;
@@ -541,12 +602,12 @@ async function handleDelete(fileId, fileName, folder) {
         };
         overlay.querySelector('.confirm-btn').onclick = async () => {
             try {
-                await storage.deleteFile(fileId);
+                await storage.trashFile(fileId);
                 document.body.removeChild(overlay);
                 refreshFiles();
             } catch (err) {
-                alert('Delete failed: ' + err.message);
                 document.body.removeChild(overlay);
+                showNotice('Could not move to trash', err.message);
             }
             resolve();
         };
@@ -560,14 +621,14 @@ async function handleDelete(fileId, fileName, folder) {
 }
 
 async function handleNewFolder() {
-    const name = prompt('Folder name:');
+    const name = await askText('New folder', 'Folder name');
     if (!name || !name.trim()) return;
 
     try {
         await storage.getOrCreateFolder(name.trim(), state.currentFolderId);
         refreshFiles();
     } catch (err) {
-        alert('Failed to create folder: ' + err.message);
+        showNotice('Could not create folder', err.message);
     }
 }
 
