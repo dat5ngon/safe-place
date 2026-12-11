@@ -125,6 +125,24 @@ class SafePlaceStorage {
         return res.json();
     }
 
+    // Replace the content of an existing file in one request, keeping its id and name
+    async updateData(fileId, data, mimeType) {
+        const res = await fetch(`https://www.googleapis.com/upload/drive/v3/files/${encodeURIComponent(fileId)}?uploadType=media&fields=id,name,size,modifiedTime,mimeType`, {
+            method: 'PATCH',
+            headers: {
+                'Authorization': `Bearer ${this.accessToken}`,
+                'Content-Type': mimeType,
+            },
+            body: new Blob([data], { type: mimeType }),
+        });
+
+        if (!res.ok) {
+            const err = await res.json().catch(() => ({}));
+            throw new Error(err.error?.message || `Update failed: ${res.status}`);
+        }
+        return res.json();
+    }
+
     // Download a file as blob
     async downloadFile(fileId) {
         const res = await this._api(`/files/${fileId}?alt=media`);
@@ -672,10 +690,14 @@ window.addEventListener('message', async (event) => {
                     return;
                 }
                 const folder = await storage.getAppFolder(msg.app);
-                // Delete existing file to avoid duplicates
+                // Overwrite in place so a failed upload never leaves the app without a backup
                 const existing = await storage.findFile(msg.filename, folder.id);
-                if (existing) await storage.deleteFile(existing.id);
-                await storage.uploadData(msg.filename, JSON.stringify(msg.data, null, 2), 'application/json', folder.id);
+                const body = JSON.stringify(msg.data, null, 2);
+                if (existing) {
+                    await storage.updateData(existing.id, body, 'application/json');
+                } else {
+                    await storage.uploadData(msg.filename, body, 'application/json', folder.id);
+                }
                 reply({ ok: true });
                 break;
             }
