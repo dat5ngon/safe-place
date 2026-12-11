@@ -559,3 +559,30 @@ footer {
     gap: 0.5rem;
     justify-content: center;
 }
+
+/* ── DATCRAFT home button (same in every app) ── */
+.home-btn {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background: #ffffff;
+    border: 1px solid var(--border);
+    transition: background 0.2s;
+}
+.home-btn:hover { background: var(--primary-light); }
+.home-btn:focus-visible { outline: 2px solid #4ecdc4; outline-offset: 2px; }
+/* ── Touch floor: controls at least 44px ── */
+.btn, .btn-small, .btn-danger { min-height: 44px; }
+.file-item .action-btn { min-width: 44px; min-height: 44px; }
+
+/* Keep the title clear of the home button when the container reaches the screen edge */
+@media (max-width: 960px) {
+    header .header-row { padding-left: 52px; }
+}
