@@ -31,7 +31,7 @@ app.js       -- Google auth, Drive API, SafePlaceStorage class, UI logic
 ### Local server
 
 ```bash
-cd C:\01.Projects\safe-place
+cd C:\04.Confidential\Projects\safe-place
 python -m http.server 3001 --bind 127.0.0.1
 ```
 
