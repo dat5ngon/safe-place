@@ -70,7 +70,8 @@ After sign-in, `window.safePlace` is a `SafePlaceStorage` instance:
 |--------|-------------|
 | `getAppFolder(name)` | Get/create a subfolder under SafePlace root |
 | `getOrCreateFolder(name, parentId)` | Get/create a folder inside any parent |
-| `listFiles(folderId)` | List files and folders |
+| `listFiles(folderId)` | List files and folders (first 100) |
+| `listAllFiles(folderId)` | List every file (no folders), following pages |
 | `uploadFile(file, folderId)` | Upload a File object |
 | `uploadData(name, data, mimeType, folderId)` | Upload raw data (string, ArrayBuffer) |
 | `downloadFile(fileId)` | Download as Blob |
@@ -78,3 +79,22 @@ After sign-in, `window.safePlace` is a `SafePlaceStorage` instance:
 | `downloadJSON(fileId)` | Download and parse as JSON |
 | `findFile(name, folderId)` | Find a file by name |
 | `deleteFile(fileId)` | Delete a file or folder |
+| `trashFile(fileId)` | Move a file or folder to the Drive trash |
+
+Names in Drive search queries go through `driveQuote()` (escapes `\` and `'`), so names like "Don't Stop.gp5" work.
+
+## Cross-app postMessage API
+
+Apps on the same origin (`https://dat5ngon.github.io`) embed Safe Place in a hidden iframe and send `{ type: 'safeplace-request', id, action, ... }`; replies are `{ type: 'safeplace-response', id, ok, error?, ... }`. Messages from other origins are ignored. The user must have signed in to Safe Place in the same browser (the token in `sp_session` lasts about an hour).
+
+| Action | Params | Reply | Used by |
+|--------|--------|-------|---------|
+| `ping` | | `authenticated` | all |
+| `save` | `app, filename, data` (JSON) | | archive-digger, car-nav, event-reminders, music-player, password-manager, youtube-player, tab-player (`library.json`) |
+| `load` | `app, filename` | `data` (JSON or null) | same |
+| `listFiles` | `app` | `files: [{ name, size, modifiedTime }]` | tab-player |
+| `saveFile` | `app, filename, bytes` (ArrayBuffer, max 20 MB), `mimeType?` | `size, modifiedTime` | tab-player |
+| `loadFile` | `app, filename` | `bytes` (ArrayBuffer, transferred, or null), `mimeType` | tab-player |
+| `deleteFile` | `app, filename` | `deleted` (moves to the Drive trash) | |
+
+The file actions accept `app` matching `^[a-z0-9][a-z0-9-]{0,39}$` and file names without `/`, `\` or control characters (max 200 chars). Keep the existing `save`/`load` behaviour unchanged: other apps depend on it.

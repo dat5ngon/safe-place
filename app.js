@@ -21,6 +21,11 @@ const $ = (id) => document.getElementById(id);
 // SafePlace Storage API -- reusable by other apps
 // ══════════════════════════════════════════════════════════
 
+// Quote a value for a Drive search query: backslash and single quote must be escaped
+function driveQuote(value) {
+    return String(value).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
+
 class SafePlaceStorage {
     constructor(accessToken, rootFolderId) {
         this.accessToken = accessToken;
@@ -46,7 +51,7 @@ class SafePlaceStorage {
     // Find a subfolder by name inside a parent, or create it
     async getOrCreateFolder(name, parentId) {
         parentId = parentId || this.rootFolderId;
-        const query = `name='${name}' and '${parentId}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`;
+        const query = `name='${driveQuote(name)}' and '${driveQuote(parentId)}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`;
         const res = await this._api(`/files?q=${encodeURIComponent(query)}&fields=files(id,name)`);
         const data = await res.json();
 
@@ -69,10 +74,25 @@ class SafePlaceStorage {
     // List files and folders in a folder
     async listFiles(folderId) {
         folderId = folderId || this.rootFolderId;
-        const query = `'${folderId}' in parents and trashed=false`;
+        const query = `'${driveQuote(folderId)}' in parents and trashed=false`;
         const res = await this._api(`/files?q=${encodeURIComponent(query)}&fields=files(id,name,size,modifiedTime,mimeType)&orderBy=folder,name&pageSize=100`);
         const data = await res.json();
         return data.files || [];
+    }
+
+    // List every file (not folders) in a folder, following pages
+    async listAllFiles(folderId) {
+        const query = `'${driveQuote(folderId)}' in parents and trashed=false and mimeType!='application/vnd.google-apps.folder'`;
+        const files = [];
+        let pageToken = '';
+        do {
+            const page = pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : '';
+            const res = await this._api(`/files?q=${encodeURIComponent(query)}&fields=nextPageToken,files(id,name,size,modifiedTime,mimeType)&orderBy=name&pageSize=1000${page}`);
+            const data = await res.json();
+            files.push(...(data.files || []));
+            pageToken = data.nextPageToken || '';
+        } while (pageToken);
+        return files;
     }
 
     // Upload a file to a folder
@@ -178,7 +198,7 @@ class SafePlaceStorage {
     // Find a file by name in a folder
     async findFile(name, folderId) {
         folderId = folderId || this.rootFolderId;
-        const query = `name='${name}' and '${folderId}' in parents and trashed=false`;
+        const query = `name='${driveQuote(name)}' and '${driveQuote(folderId)}' in parents and trashed=false`;
         const res = await this._api(`/files?q=${encodeURIComponent(query)}&fields=files(id,name,size,modifiedTime,mimeType)`);
         const data = await res.json();
         return data.files && data.files.length > 0 ? data.files[0] : null;
@@ -661,16 +681,29 @@ async function handleNewFolder() {
 //   ping          -- check if user is authenticated. Returns { ok, authenticated }
 //   save          -- save JSON data. Params: { app, filename, data }
 //   load          -- load JSON data. Params: { app, filename }
+//   listFiles     -- list the app folder's files. Params: { app }. Returns { files: [{ name, size, modifiedTime }] }
+//   saveFile      -- save binary data, overwriting a file of the same name. Params: { app, filename, bytes: ArrayBuffer, mimeType? }
+//   loadFile      -- load binary data. Params: { app, filename }. Returns { bytes: ArrayBuffer | null, mimeType }
+//   deleteFile    -- move a file to the Drive trash. Params: { app, filename }. Returns { deleted: bool }
 
 const ALLOWED_ORIGIN = location.origin; // same-origin only
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+// App folder and file names come from other pages: keep them to plain names inside the app folder
+function validApp(app) {
+    return typeof app === 'string' && /^[a-z0-9][a-z0-9-]{0,39}$/.test(app);
+}
+function validFilename(name) {
+    return typeof name === 'string' && name.length > 0 && name.length <= 200 && !/[\/\\\x00-\x1f]/.test(name) && name !== '.' && name !== '..';
+}
 
 window.addEventListener('message', async (event) => {
     if (event.origin !== ALLOWED_ORIGIN) return;
     const msg = event.data;
     if (!msg || msg.type !== 'safeplace-request' || !msg.id) return;
 
-    const reply = (payload) => {
-        event.source.postMessage({ type: 'safeplace-response', id: msg.id, ...payload }, event.origin);
+    const reply = (payload, transfer) => {
+        event.source.postMessage({ type: 'safeplace-response', id: msg.id, ...payload }, event.origin, transfer || []);
     };
 
     if (!storage) {
@@ -715,6 +748,48 @@ window.addEventListener('message', async (event) => {
                 }
                 const data = await storage.downloadJSON(file.id);
                 reply({ ok: true, data });
+                break;
+            }
+
+            case 'listFiles': {
+                if (!validApp(msg.app)) { reply({ ok: false, error: 'Invalid app name' }); return; }
+                const folder = await storage.getAppFolder(msg.app);
+                const files = await storage.listAllFiles(folder.id);
+                reply({ ok: true, files: files.map((f) => ({ name: f.name, size: Number(f.size) || 0, modifiedTime: f.modifiedTime })) });
+                break;
+            }
+
+            case 'saveFile': {
+                if (!validApp(msg.app) || !validFilename(msg.filename)) { reply({ ok: false, error: 'Invalid app or file name' }); return; }
+                if (!(msg.bytes instanceof ArrayBuffer)) { reply({ ok: false, error: 'bytes must be an ArrayBuffer' }); return; }
+                if (msg.bytes.byteLength > MAX_FILE_BYTES) { reply({ ok: false, error: 'File is larger than 20 MB' }); return; }
+                const mimeType = typeof msg.mimeType === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(msg.mimeType) ? msg.mimeType : 'application/octet-stream';
+                const folder = await storage.getAppFolder(msg.app);
+                const existing = await storage.findFile(msg.filename, folder.id);
+                const saved = existing
+                    ? await storage.updateData(existing.id, msg.bytes, mimeType)
+                    : await storage.uploadData(msg.filename, msg.bytes, mimeType, folder.id);
+                reply({ ok: true, size: Number(saved.size) || msg.bytes.byteLength, modifiedTime: saved.modifiedTime });
+                break;
+            }
+
+            case 'loadFile': {
+                if (!validApp(msg.app) || !validFilename(msg.filename)) { reply({ ok: false, error: 'Invalid app or file name' }); return; }
+                const folder = await storage.getAppFolder(msg.app);
+                const file = await storage.findFile(msg.filename, folder.id);
+                if (!file) { reply({ ok: true, bytes: null }); return; }
+                const blob = await storage.downloadFile(file.id);
+                const bytes = await blob.arrayBuffer();
+                reply({ ok: true, bytes, mimeType: file.mimeType, modifiedTime: file.modifiedTime }, [bytes]);
+                break;
+            }
+
+            case 'deleteFile': {
+                if (!validApp(msg.app) || !validFilename(msg.filename)) { reply({ ok: false, error: 'Invalid app or file name' }); return; }
+                const folder = await storage.getAppFolder(msg.app);
+                const file = await storage.findFile(msg.filename, folder.id);
+                if (file) await storage.trashFile(file.id);
+                reply({ ok: true, deleted: !!file });
                 break;
             }
 
